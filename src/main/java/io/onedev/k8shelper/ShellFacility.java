@@ -1,6 +1,7 @@
 package io.onedev.k8shelper;
 
 import java.io.Serializable;
+import java.util.List;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.base.Splitter;
@@ -12,6 +13,8 @@ public abstract class ShellFacility implements Serializable {
 	public abstract String getExecutable();
 
 	public abstract String[] getScriptOptions();
+
+	public abstract List<String> getCommandOptions(boolean interactive);
 
 	public abstract String getScriptExtension();
 

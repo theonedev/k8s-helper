@@ -1,5 +1,7 @@
 package io.onedev.k8shelper;
 
+import java.util.List;
+
 public class WindowsBatchFacility extends ShellFacility {
 
 	private static final long serialVersionUID = 1L;
@@ -12,6 +14,11 @@ public class WindowsBatchFacility extends ShellFacility {
 	@Override
 	public String[] getScriptOptions() {
 		return new String[] {"/c"};
+	}
+
+	@Override
+	public List<String> getCommandOptions(boolean interactive) {
+		return List.of("/c");
 	}
 
 	@Override

@@ -1,5 +1,7 @@
 package io.onedev.k8shelper;
 
+import java.util.List;
+
 public class PosixFacility extends ShellFacility {
 
 	private static final long serialVersionUID = 1L;
@@ -22,6 +24,11 @@ public class PosixFacility extends ShellFacility {
 	@Override
 	public String[] getScriptOptions() {
 		return new String[0];
+	}
+
+	@Override
+	public List<String> getCommandOptions(boolean interactive) {
+		return List.of(interactive ? "-ic" : "-c");
 	}
 
 	@Override
