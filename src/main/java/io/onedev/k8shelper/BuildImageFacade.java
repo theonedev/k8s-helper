@@ -89,17 +89,27 @@ public class BuildImageFacade extends LeafFacade {
 
 		private final String tags;
 
-		public RegistryOutput(String tags) {
+		private final boolean insecureRegistry;
+
+		public RegistryOutput(String tags, boolean insecureRegistry) {
 			this.tags = tags;
+			this.insecureRegistry = insecureRegistry;
 		}
 
 		public String getTags() {
 			return tags;
 		}
 
+		public List<String> getPushOptions() {
+			if (insecureRegistry)
+				return List.of("--output", "type=image,push=true,registry.insecure=true");
+			else
+				return List.of("--push");
+		}
+
 		@Override
 		public void execute(Commandline docker, File hostBuildDir, LineConsumer infoLogger, LineConsumer errorLogger) {
-			docker.addArgs("--push");
+			docker.addArgs(getPushOptions());
 			String[] parsedTags = parseQuoteTokens(replacePlaceholders(tags, hostBuildDir));
 			for (String tag : parsedTags)
 				docker.addArgs("-t", tag);
