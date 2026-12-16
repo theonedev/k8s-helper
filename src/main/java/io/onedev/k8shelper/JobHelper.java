@@ -4,10 +4,10 @@ import static io.onedev.commons.utils.FileUtils.hasSymbolLinks;
 import static io.onedev.k8shelper.KubernetesHelper.GIT_TRUST_ALL_DIRS;
 import static io.onedev.k8shelper.KubernetesHelper.LOG_END_MESSAGE;
 import static io.onedev.k8shelper.KubernetesHelper.WORKDIR;
-import static io.onedev.k8shelper.KubernetesHelper.buildRestClient;
+import static io.onedev.k8shelper.KubernetesHelper.buildWorkerClient;
 import static io.onedev.k8shelper.KubernetesHelper.buildSSLFactory;
 import static io.onedev.k8shelper.KubernetesHelper.changeOwner;
-import static io.onedev.k8shelper.KubernetesHelper.checkStatus;
+import static io.onedev.k8shelper.KubernetesHelper.checkWorkerStatus;
 import static io.onedev.k8shelper.KubernetesHelper.cloneRepository;
 import static io.onedev.k8shelper.KubernetesHelper.initRepository;
 import static io.onedev.k8shelper.KubernetesHelper.newCacheProvisioner;
@@ -250,7 +250,7 @@ public class JobHelper {
 		FileUtils.createDir(getCommandDir());
 		FileUtils.createDir(getMarkDir());
 		KubernetesJobData jobData;
-        try (var client = buildRestClient(sslFactory)) {
+        try (var client = buildWorkerClient(sslFactory)) {
             WebTarget target = client.target(serverUrl)
                     .path("~api/worker/job-data")
                     .queryParam("token", jobToken)
@@ -261,7 +261,7 @@ public class JobHelper {
 
             byte[] jobDataBytes;
             try (Response response = builder.get()) {
-                checkStatus(response);
+                checkWorkerStatus("GET", target, response, jobToken);
                 jobDataBytes = response.readEntity(byte[].class);
             }
 
@@ -484,7 +484,7 @@ public class JobHelper {
 												 Map<String, String> placeholderValues, TaskLogger logger) {
 		if (Files.isSymbolicLink(baseDir.toPath()))
 			throw new ExplicitException("Source directory does not allow symbolic links: " + baseDir);
-        try (var client = buildRestClient(sslFactory)) {
+        try (var client = buildWorkerClient(sslFactory)) {
             client.property(ClientProperties.REQUEST_ENTITY_PROCESSING, "CHUNKED");
             WebTarget target = client.target(serverUrl)
                     .path("~api/worker/run-server-step")
@@ -506,7 +506,7 @@ public class JobHelper {
             };
 
             try (Response response = builder.post(Entity.entity(output, MediaType.APPLICATION_OCTET_STREAM))) {
-                checkStatus(response);
+                checkWorkerStatus("POST", target, response, jobToken);
                 try (InputStream is = response.readEntity(InputStream.class)) {
                     while (readInt(is) == 1) {
                         logger.log(readString(is));
@@ -568,13 +568,13 @@ public class JobHelper {
 
 	public static void downloadDependencies(String serverUrl, String jobToken,
 											File targetDir, SSLFactory sslFactory) {
-        try (var client = buildRestClient(sslFactory)) {
+        try (var client = buildWorkerClient(sslFactory)) {
             WebTarget target = client.target(serverUrl)
                     .path("~api/worker/dependencies")
                     .queryParam("token", jobToken);
             Invocation.Builder builder = target.request();
             try (Response response = builder.get()) {
-                checkStatus(response);
+                checkWorkerStatus("GET", target, response, jobToken);
                 try (InputStream is = response.readEntity(InputStream.class)) {
                     TarUtils.untar(is, targetDir, false);
                 } catch (IOException e) {

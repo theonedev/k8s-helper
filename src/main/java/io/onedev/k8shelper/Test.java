@@ -47,13 +47,13 @@ public class Test {
 
 		logger.info("Connecting to server '{}' from Kubernetes pod (helper container)...", serverUrl);
 		SSLFactory sslFactory = buildSSLFactory(getTrustCertsDir());
-        try (var client = buildRestClient(sslFactory)) {
+        try (var client = buildWorkerClient(sslFactory)) {
             WebTarget target = client.target(serverUrl)
                     .path("~api/worker/test")
                     .queryParam("token", token);
             Invocation.Builder builder = target.request();
             try (Response response = builder.get()) {
-                checkStatus(response);
+                checkWorkerStatus("GET", target, response, token);
             }
             logger.info("Successfully connected to server from Kubernetes pod (helper init container)");
         }

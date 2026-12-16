@@ -38,8 +38,11 @@ import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SNIHostName;
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.ClientBuilder;
+import jakarta.ws.rs.client.ClientRequestFilter;
 import jakarta.ws.rs.client.Invocation;
 import jakarta.ws.rs.client.WebTarget;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
 
@@ -73,6 +76,10 @@ public class KubernetesHelper {
 	public static final String LOG_END_MESSAGE = "===== End of OneDev K8s Helper Log =====";
 
 	public static final String IMAGE_REPO = "1dev/k8s-helper";
+
+	public static final String WORKER_USER_AGENT = "OneDev-Worker/1.0";
+
+	private static final int MAX_ERROR_BYTES = 2048;
 
 	public static final String ENV_SERVER_URL = "ONEDEV_SERVER_URL";
 
@@ -407,7 +414,11 @@ public class KubernetesHelper {
 		return new SNIHostName(host);
 	}
 
-	public static Client buildRestClient(@Nullable SSLFactory sslFactory) {
+	/**
+	 * Builds a client for worker API requests and agent library downloads. These requests
+	 * may pass through a reverse proxy, so they use a consistent OneDev User-Agent.
+	 */
+	public static Client buildWorkerClient(@Nullable SSLFactory sslFactory) {
 		var socketFactory = new SniSocketFactory(sslFactory != null
 				? sslFactory.getSslSocketFactory()
 				: HttpsURLConnection.getDefaultSSLSocketFactory());
@@ -428,7 +439,53 @@ public class KubernetesHelper {
 		var builder = ClientBuilder.newBuilder().withConfig(new ClientConfig().connectorProvider(connector));
 		if (sslFactory != null)
 			builder.sslContext(sslFactory.getSslContext()).hostnameVerifier(sslFactory.getHostnameVerifier());
-		return builder.build();
+		return builder.build().register((ClientRequestFilter) request ->
+				request.getHeaders().putSingle(HttpHeaders.USER_AGENT, WORKER_USER_AGENT));
+	}
+
+	/**
+	 * Accepts HTTP 200 and 204. On failure, reports the request path without its query
+	 * string and includes proxy diagnostics. Use {@link #checkStatus(Response)} for
+	 * internal cluster requests.
+	 *
+	 * @param secrets tokens and other credentials to redact if echoed in the response
+	 */
+	public static void checkWorkerStatus(String method, WebTarget target, Response response, String... secrets) {
+		int status = response.getStatus();
+		if (status == OK.getStatusCode() || status == NO_CONTENT.getStatusCode())
+			return;
+
+		String detail = null;
+		// Proxies can return HTML pages that echo the full request URL and credentials.
+		if (MediaType.TEXT_PLAIN_TYPE.isCompatible(response.getMediaType()) && response.hasEntity()) {
+			try (var stream = response.readEntity(InputStream.class)) {
+				var bytes = stream.readNBytes(MAX_ERROR_BYTES + 1);
+				if (bytes.length <= MAX_ERROR_BYTES)
+					detail = new String(bytes, UTF_8).strip();
+			} catch (IOException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		throw workerRequestFailed(method, target.getUri().getRawPath(), status,
+				response.getHeaderString("Server"), response.getHeaderString("CF-Ray"), detail, secrets);
+	}
+
+	public static ExplicitException workerRequestFailed(String method, String path, int status,
+			@Nullable String server, @Nullable String ray, @Nullable String detail, String... secrets) {
+		var message = method + " " + path + " failed (HTTP " + status + ")";
+		if (StringUtils.isNotBlank(server))
+			message += "\nServer: " + server;
+		if (StringUtils.isNotBlank(ray))
+			message += "\nCF-Ray: " + ray;
+		if (StringUtils.isNotBlank(detail))
+			message += "\n" + detail;
+		if (status == 403)
+			message += "\nCheck reverse proxy and web application firewall rules for this path.";
+		for (var secret : secrets) {
+			if (StringUtils.isNotEmpty(secret))
+				message = message.replace(secret, "******");
+		}
+		return new ExplicitException(message);
 	}
 
 	public static CacheAvailability downloadCache(String serverUrl, String apiPath, 
@@ -440,7 +497,7 @@ public class KubernetesHelper {
 	public static CacheAvailability downloadCache(String serverUrl, String apiPath,
 			String token, String key, @Nullable String checksum, String path,
 			File cacheDir, @Nullable SSLFactory sslFactory, boolean allowExternalSymlinks) {
-		Client client = buildRestClient(sslFactory);
+		Client client = buildWorkerClient(sslFactory);
 		try {
 			WebTarget target = client.target(serverUrl)
 					.path(apiPath)
@@ -450,7 +507,7 @@ public class KubernetesHelper {
 					.queryParam("path", path);
 			Invocation.Builder builder = target.request();
 			try (Response response = builder.get()) {
-				checkStatus(response);
+				checkWorkerStatus("GET", target, response, token);
 				try (InputStream is = response.readEntity(InputStream.class)) {
 					CacheAvailability availability = CacheAvailability.values()[is.read()];
 					if (availability != CacheAvailability.NOT_FOUND)
@@ -471,7 +528,7 @@ public class KubernetesHelper {
 		var key = cacheConfig.getKey();
 		var checksum = cacheConfig.getChecksum();
 		var projectPath = cacheConfig.getUploadProjectPath();
-		Client client = buildRestClient(sslFactory);
+		Client client = buildWorkerClient(sslFactory);
 		client.property(ClientProperties.REQUEST_ENTITY_PROCESSING, "CHUNKED");
 		try {
 			WebTarget target = client.target(serverUrl)
@@ -485,7 +542,7 @@ public class KubernetesHelper {
 			try (Response response = builder.head()) {
 				if (response.getStatus() == UNAUTHORIZED.getStatusCode())
 					return false;
-				checkStatus(response);
+				checkWorkerStatus("HEAD", target, response, token, accessToken);
 			}
 
 			builder = target
@@ -497,7 +554,7 @@ public class KubernetesHelper {
 				builder.header(AUTHORIZATION, BEARER + " " + accessToken);
 			StreamingOutput output = os -> TarUtils.tar(cacheDir, excludes, os, false);
 			try (Response response = builder.post(entity(output, APPLICATION_OCTET_STREAM))) {
-				checkStatus(response);
+				checkWorkerStatus("POST", target, response, token, accessToken);
 				return true;
 			}
 		} finally {

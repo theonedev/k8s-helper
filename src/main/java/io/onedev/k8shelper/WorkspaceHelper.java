@@ -1,10 +1,10 @@
 package io.onedev.k8shelper;
 
 import static io.onedev.k8shelper.KubernetesHelper.GIT_TRUST_ALL_DIRS;
-import static io.onedev.k8shelper.KubernetesHelper.buildRestClient;
+import static io.onedev.k8shelper.KubernetesHelper.buildWorkerClient;
 import static io.onedev.k8shelper.KubernetesHelper.buildSSLFactory;
 import static io.onedev.k8shelper.KubernetesHelper.changeOwner;
-import static io.onedev.k8shelper.KubernetesHelper.checkStatus;
+import static io.onedev.k8shelper.KubernetesHelper.checkWorkerStatus;
 import static io.onedev.k8shelper.KubernetesHelper.cloneRepository;
 import static io.onedev.k8shelper.KubernetesHelper.initRepository;
 import static io.onedev.k8shelper.KubernetesHelper.newCacheProvisioner;
@@ -274,7 +274,7 @@ public class WorkspaceHelper {
 
 	private static KubernetesWorkspaceData downloadWorkspaceData(String serverUrl, String workspaceToken,
 														   SSLFactory sslFactory) {
-		Client client = buildRestClient(sslFactory);
+		Client client = buildWorkerClient(sslFactory);
 		try {
 			WebTarget target = client.target(serverUrl)
 					.path("~api/worker/workspace-data")
@@ -284,7 +284,7 @@ public class WorkspaceHelper {
 			logger.info("Retrieving workspace data from {}...", serverUrl);
 			byte[] dataBytes;
 			try (Response response = builder.get()) {
-				checkStatus(response);
+				checkWorkerStatus("GET", target, response, workspaceToken);
 				dataBytes = response.readEntity(byte[].class);
 			}
 			return deserialize(dataBytes);
@@ -366,7 +366,7 @@ public class WorkspaceHelper {
 
 	public static boolean downloadUserData(String serverUrl, String token,
 				String key, String path, File pathFile, @Nullable SSLFactory sslFactory) {
-		Client client = buildRestClient(sslFactory);
+		Client client = buildWorkerClient(sslFactory);
 		try {
 			WebTarget target = client.target(serverUrl)
 					.path("~api/worker/workspace-user-data")
@@ -375,7 +375,7 @@ public class WorkspaceHelper {
 					.queryParam("path", path);
 			Invocation.Builder builder = target.request();
 			try (Response response = builder.get()) {
-				checkStatus(response);
+				checkWorkerStatus("GET", target, response, token);
 				try (InputStream is = response.readEntity(InputStream.class)) {
 					boolean dataAvailable = readInt(is) != 0;
 					if (dataAvailable)
@@ -392,7 +392,7 @@ public class WorkspaceHelper {
 
 	public static void uploadUserData(String serverUrl, String token,
 				String key, String path, File pathDir, List<String> excludes, @Nullable SSLFactory sslFactory) {
-		Client client = buildRestClient(sslFactory);
+		Client client = buildWorkerClient(sslFactory);
 		client.property(REQUEST_ENTITY_PROCESSING, "CHUNKED");
 		try {
 			WebTarget target = client.target(serverUrl)
@@ -403,7 +403,7 @@ public class WorkspaceHelper {
 			Invocation.Builder builder = target.request();
 			StreamingOutput output = os -> TarUtils.tar(pathDir, excludes, os, false);
 			try (Response response = builder.post(Entity.entity(output, APPLICATION_OCTET_STREAM))) {
-				checkStatus(response);
+				checkWorkerStatus("POST", target, response, token);
 			}
 		} finally {
 			client.close();
@@ -411,7 +411,7 @@ public class WorkspaceHelper {
 	}
 
 	public static void notifyUserDataUploaded(String serverUrl, String token, String key, @Nullable SSLFactory sslFactory) {
-		Client client = buildRestClient(sslFactory);
+		Client client = buildWorkerClient(sslFactory);
 		try {
 			WebTarget target = client.target(serverUrl)
 					.path("~api/worker/workspace-user-data")
@@ -419,7 +419,7 @@ public class WorkspaceHelper {
 					.queryParam("key", key);
 			Invocation.Builder builder = target.request();
 			try (Response response = builder.put(Entity.entity(new byte[0], APPLICATION_OCTET_STREAM))) {
-				checkStatus(response);
+				checkWorkerStatus("PUT", target, response, token);
 			}
 		} finally {
 			client.close();
